@@ -35,8 +35,9 @@ Use the `pc-control` MCP server tools in a strict **text-first, crop-second, bat
 
 ## Visual indicator
 
-- Side-edge gradient overlay activates automatically during `pc_focus_window`, `pc_inspect_ui`, `pc_screenshot`, and `pc_batch`, and is excluded from screen capture (`WDA_EXCLUDEFROMCAPTURE`).
-- Use `pc_overlay(action="show"|"hide"|"status", color?, color2?, width?, duration?)` if the user asks to toggle or recolor the side glow.
+- The 3-sided edge gradient and top Esc banner activate automatically during `pc_list_windows`, `pc_focus_window`, `pc_inspect_ui`, `pc_screenshot`, and `pc_batch` (with a 45s safety TTL so it never flickers off while thinking), and are excluded from screen capture (`WDA_EXCLUDEFROMCAPTURE`).
+- **Always call `pc_overlay(action="hide")` as your final PC tool call** when you finish controlling the desktop so the user clearly sees control has ended.
+- Use `pc_overlay(action="show"|"hide"|"status", color?, color2?, width?, duration?)` if the user asks to toggle or recolor the overlay.
 
 ## Safety
 
