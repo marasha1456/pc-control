@@ -9,6 +9,7 @@ Fast, token-efficient Windows desktop automation plugin with a zero-dependency M
 - **Batched input**: `pc_batch` executes multi-step mouse and keyboard sequences (including layout-independent Unicode typing) in one tool call.
 - **Instant startup**: pure Python stdlib JSON-RPC 2.0 MCP server + native Win32 `ctypes` input.
 - **Fail-safe**: move the physical mouse to the top-left corner `(<=2, <=2)` to abort `pc_batch` immediately.
+- **Side-edge gradient overlay**: native click-through Win32 glow along left and right screen edges (hidden from screenshots via `WDA_EXCLUDEFROMCAPTURE`) that auto-activates during control and matches your Antigravity theme accent (override via `PC_CONTROL_ACCENT="#RRGGBB"` or `#TOP,#BOTTOM`).
 
 ## Requirements
 
@@ -41,3 +42,4 @@ Then enable **PC Control** in Antigravity Plugins / Customizations if needed.
 | `pc_screenshot` | Capture cropped, compressed JPEG screenshot (optional coordinate grid) |
 | `pc_batch` | Run a batch of mouse/keyboard/wait actions with fail-safe check |
 | `pc_get_cursor` | Get cursor coordinates and virtual desktop bounds |
+| `pc_overlay` | Show, hide, or customize the glowing side-edge gradient overlay |

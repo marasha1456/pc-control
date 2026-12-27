@@ -8,6 +8,7 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 from win_input import focus_window, get_cursor, get_virtual_screen, list_windows, run_batch
+from win_overlay import get_overlay
 from win_vision import capture_screenshot, inspect_ui
 
 SERVER_INFO = {"name": "pc-control", "version": "0.1.0"}
@@ -81,6 +82,20 @@ TOOLS = [
         "description": "Return current cursor [x, y] and virtual desktop bounds.",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "pc_overlay",
+        "description": "Control the glowing side-edge gradient overlay (uses Antigravity theme accent by default, click-through, hidden from screenshots).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["show", "hide", "status"], "default": "show"},
+                "color": {"type": "string", "description": "Optional top hex accent color, e.g. #4E8CFF."},
+                "color2": {"type": "string", "description": "Optional bottom hex accent color."},
+                "width": {"type": "integer", "description": "Edge glow width in pixels (16-200)."},
+                "duration": {"type": "number", "description": "Auto-hide after N seconds (omit to stay visible until hide)."},
+            },
+        },
+    },
 ]
 
 
@@ -99,10 +114,12 @@ def _handle_tool(name, args):
         return _text("\n".join(lines) if lines else "(no matching windows)")
 
     if name == "pc_focus_window":
+        get_overlay().pulse(4.5)
         win = focus_window(args["target"])
         return _text(f"Focused [{win['hwnd']}] \"{win['title']}\" rect={win['rect']}")
 
     if name == "pc_inspect_ui":
+        get_overlay().pulse(4.5)
         res = inspect_ui(
             target=args.get("target"),
             query=args.get("query", ""),
@@ -117,6 +134,7 @@ def _handle_tool(name, args):
         return _text(f"{hdr}\n{res['elements']}")
 
     if name == "pc_screenshot":
+        get_overlay().pulse(4.5)
         res = capture_screenshot(
             window=args.get("window"),
             region=args.get("region"),
@@ -136,6 +154,7 @@ def _handle_tool(name, args):
         }
 
     if name == "pc_batch":
+        get_overlay().pulse(4.5)
         done = run_batch(args.get("actions", []))
         x, y = get_cursor()
         return _text(f"Executed {len(done)} actions: {', '.join(done)} | cursor=({x},{y})")
@@ -143,6 +162,17 @@ def _handle_tool(name, args):
     if name == "pc_get_cursor":
         x, y = get_cursor()
         return _text(json.dumps({"cursor": [x, y], "virtual_screen": get_virtual_screen()}))
+
+    if name == "pc_overlay":
+        ov = get_overlay()
+        if any(k in args for k in ("color", "color2", "width")):
+            ov.configure(color=args.get("color"), color2=args.get("color2"), width=args.get("width"))
+        act = str(args.get("action", "show")).lower()
+        if act == "show":
+            ov.show(duration=args.get("duration"))
+        elif act == "hide":
+            ov.hide()
+        return _text(json.dumps(ov.status()))
 
     return {"content": [{"type": "text", "text": f"Unknown tool: {name}"}], "isError": True}
 

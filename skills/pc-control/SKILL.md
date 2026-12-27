@@ -33,6 +33,11 @@ Use the `pc-control` MCP server tools in a strict **text-first, crop-second, bat
 - `{"action": "hotkey", "keys": ["ctrl", "a"]}`
 - `{"action": "wait", "ms": 300}` (capped at 5000 ms)
 
+## Visual indicator
+
+- Side-edge gradient overlay activates automatically during `pc_focus_window`, `pc_inspect_ui`, `pc_screenshot`, and `pc_batch`, and is excluded from screen capture (`WDA_EXCLUDEFROMCAPTURE`).
+- Use `pc_overlay(action="show"|"hide"|"status", color?, color2?, width?, duration?)` if the user asks to toggle or recolor the side glow.
+
 ## Safety
 
 - **Fail-safe**: moving the physical mouse cursor to the top-left corner `(x <= 2, y <= 2)` aborts `pc_batch` immediately with `FAILSAFE_TRIGGERED`.

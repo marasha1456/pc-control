@@ -1,0 +1,379 @@
+"""Native Win32 layered edge-gradient overlay (click-through, hidden from screenshots)."""
+import atexit
+import colorsys
+import ctypes
+from ctypes import wintypes
+import glob
+import json
+import math
+import os
+import re
+import threading
+import time
+
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+WS_POPUP = 0x80000000
+WS_EX_TOPMOST = 0x00000008
+WS_EX_TRANSPARENT = 0x00000020
+WS_EX_TOOLWINDOW = 0x00000080
+WS_EX_LAYERED = 0x00080000
+WS_EX_NOACTIVATE = 0x08000000
+SW_SHOWNOACTIVATE = 4
+SW_HIDE = 0
+ULW_ALPHA = 0x00000002
+AC_SRC_OVER = 0x00
+AC_SRC_ALPHA = 0x01
+WDA_EXCLUDEFROMCAPTURE = 0x00000011
+DIB_RGB_COLORS = 0
+PM_REMOVE = 0x0001
+
+DEFAULT_ACCENT = "#4E8CFF"  # Antigravity default blue accent
+
+
+class POINT(ctypes.Structure):
+    _fields_ = [("x", wintypes.LONG), ("y", wintypes.LONG)]
+
+
+class SIZE(ctypes.Structure):
+    _fields_ = [("cx", wintypes.LONG), ("cy", wintypes.LONG)]
+
+
+class BLENDFUNCTION(ctypes.Structure):
+    _fields_ = [("BlendOp", wintypes.BYTE), ("BlendFlags", wintypes.BYTE),
+                ("SourceConstantAlpha", wintypes.BYTE), ("AlphaFormat", wintypes.BYTE)]
+
+
+class BITMAPINFOHEADER(ctypes.Structure):
+    _fields_ = [
+        ("biSize", wintypes.DWORD), ("biWidth", wintypes.LONG), ("biHeight", wintypes.LONG),
+        ("biPlanes", wintypes.WORD), ("biBitCount", wintypes.WORD), ("biCompression", wintypes.DWORD),
+        ("biSizeImage", wintypes.DWORD), ("biXPelsPerMeter", wintypes.LONG),
+        ("biYPelsPerMeter", wintypes.LONG), ("biClrUsed", wintypes.DWORD), ("biClrImportant", wintypes.DWORD),
+    ]
+
+
+class BITMAPINFO(ctypes.Structure):
+    _fields_ = [("bmiHeader", BITMAPINFOHEADER), ("bmiColors", wintypes.DWORD * 3)]
+
+
+WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_longlong, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+
+
+class WNDCLASSEXW(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.UINT), ("style", wintypes.UINT), ("lpfnWndProc", WNDPROC),
+        ("cbClsExtra", ctypes.c_int), ("cbWndExtra", ctypes.c_int), ("hInstance", wintypes.HINSTANCE),
+        ("hIcon", wintypes.HICON), ("hCursor", wintypes.HANDLE), ("hbrBackground", wintypes.HBRUSH),
+        ("lpszMenuName", wintypes.LPCWSTR), ("lpszClassName", wintypes.LPCWSTR), ("hIconSm", wintypes.HICON),
+    ]
+
+
+user32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+user32.DefWindowProcW.restype = ctypes.c_longlong
+kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+user32.RegisterClassExW.argtypes = [ctypes.POINTER(WNDCLASSEXW)]
+user32.RegisterClassExW.restype = wintypes.ATOM
+user32.CreateWindowExW.argtypes = [
+    wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+    ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+    wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID,
+]
+user32.CreateWindowExW.restype = wintypes.HWND
+user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+user32.DestroyWindow.argtypes = [wintypes.HWND]
+user32.SetWindowDisplayAffinity.argtypes = [wintypes.HWND, wintypes.DWORD]
+user32.GetDC.argtypes = [wintypes.HWND]
+user32.GetDC.restype = wintypes.HDC
+user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+gdi32.CreateCompatibleDC.argtypes = [wintypes.HDC]
+gdi32.CreateCompatibleDC.restype = wintypes.HDC
+gdi32.CreateDIBSection.argtypes = [wintypes.HDC, ctypes.POINTER(BITMAPINFO), wintypes.UINT, ctypes.POINTER(ctypes.c_void_p), wintypes.HANDLE, wintypes.DWORD]
+gdi32.CreateDIBSection.restype = wintypes.HBITMAP
+gdi32.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
+gdi32.SelectObject.restype = wintypes.HGDIOBJ
+gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
+gdi32.DeleteDC.argtypes = [wintypes.HDC]
+user32.UpdateLayeredWindow.argtypes = [
+    wintypes.HWND, wintypes.HDC, ctypes.POINTER(POINT), ctypes.POINTER(SIZE),
+    wintypes.HDC, ctypes.POINTER(POINT), wintypes.COLORREF, ctypes.POINTER(BLENDFUNCTION), wintypes.DWORD,
+]
+
+
+def _parse_hex(color):
+    s = (color or "").strip().lstrip("#")
+    if len(s) == 3:
+        s = "".join(c * 2 for c in s)
+    if len(s) >= 6 and re.fullmatch(r"[0-9a-fA-F]{6,8}", s):
+        return int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16)
+    return None
+
+
+def _shift_hue(rgb, deg=26.0):
+    r, g, b = [c / 255.0 for c in rgb]
+    h, s, v = colorsys.rgb_to_hsv(r, g, b)
+    h = (h + deg / 360.0) % 1.0
+    s = min(1.0, max(0.55, s * 1.08))
+    v = min(1.0, max(0.75, v * 1.05))
+    nr, ng, nb = colorsys.hsv_to_rgb(h, s, v)
+    return int(nr * 255), int(ng * 255), int(nb * 255)
+
+
+def _strip_jsonc(text):
+    text = re.sub(r"//[^\n]*", "", text)
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    return re.sub(r",\s*([}\]])", r"\1", text)
+
+
+def detect_antigravity_accent():
+    """Resolve accent colors: env override -> installed Antigravity theme plugin -> default."""
+    env_c = os.environ.get("PC_CONTROL_ACCENT", "").strip()
+    if env_c:
+        parts = [p.strip() for p in env_c.split(",") if p.strip()]
+        c1 = _parse_hex(parts[0])
+        if c1:
+            c2 = _parse_hex(parts[1]) if len(parts) > 1 else None
+            return c1, (c2 or _shift_hue(c1))
+
+    plugins_root = os.path.join(os.path.expanduser("~"), ".gemini", "config", "plugins")
+    for path in sorted(glob.glob(os.path.join(plugins_root, "*", "themes", "*.json"))):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.loads(_strip_jsonc(f.read()))
+            seeds = data.get("seeds") or {}
+            c1 = _parse_hex(seeds.get("primary"))
+            if c1:
+                c2 = _parse_hex(seeds.get("homeGlow")) or _parse_hex(seeds.get("link")) or _shift_hue(c1)
+                return c1, c2
+        except Exception:
+            continue
+
+    c1 = _parse_hex(DEFAULT_ACCENT)
+    return c1, _shift_hue(c1, 28.0)
+
+
+def _build_edge_bgra(width, height, c_top, c_bot, side="left"):
+    """Build premultiplied BGRA bytes for a smooth vertical+horizontal edge glow."""
+    buf = bytearray(width * height * 4)
+    # Precompute horizontal alpha profile (sharp 2px neon edge + soft cubic glow inward).
+    x_alpha = []
+    for x in range(width):
+        dist = x if side == "left" else (width - 1 - x)
+        t = dist / float(max(1, width - 1))
+        a = 215.0 * ((1.0 - t) ** 2.6)
+        if dist < 2:
+            a = min(245.0, a + 55.0)
+        x_alpha.append(int(max(0, min(255, a))))
+
+    for y in range(height):
+        ty = y / float(max(1, height - 1))
+        # Subtle vertical taper near very top/bottom corners for a refined look.
+        r = c_top[0] + (c_bot[0] - c_top[0]) * ty
+        g = c_top[1] + (c_bot[1] - c_top[1]) * ty
+        b = c_top[2] + (c_bot[2] - c_top[2]) * ty
+        row_off = y * width * 4
+        for x, a in enumerate(x_alpha):
+            if a == 0:
+                continue
+            f = a / 255.0
+            off = row_off + x * 4
+            buf[off] = int(b * f)
+            buf[off + 1] = int(g * f)
+            buf[off + 2] = int(r * f)
+            buf[off + 3] = a
+    return bytes(buf)
+
+
+class EdgeOverlay:
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._thread = None
+        self._running = False
+        self._visible_until = 0.0
+        self._pinned = False
+        self._width = 56
+        self._c1, self._c2 = detect_antigravity_accent()
+        self._dirty = True
+        self._hwnds = []
+        self._wndproc = None
+        atexit.register(self.stop)
+
+    def _ensure_thread(self):
+        if self._thread and self._thread.is_alive():
+            return
+        self._running = True
+        self._thread = threading.Thread(target=self._loop, name="pc-control-overlay", daemon=True)
+        self._thread.start()
+
+    def configure(self, color=None, color2=None, width=None):
+        with self._lock:
+            if color:
+                parsed = _parse_hex(color)
+                if not parsed:
+                    raise ValueError(f"Invalid hex color: {color}")
+                self._c1 = parsed
+                self._c2 = _parse_hex(color2) if color2 else _shift_hue(parsed)
+                self._dirty = True
+            elif color2:
+                parsed2 = _parse_hex(color2)
+                if not parsed2:
+                    raise ValueError(f"Invalid hex color2: {color2}")
+                self._c2 = parsed2
+                self._dirty = True
+            if width is not None:
+                self._width = max(16, min(int(width), 200))
+                self._dirty = True
+
+    def pulse(self, ttl=4.0):
+        with self._lock:
+            self._visible_until = max(self._visible_until, time.monotonic() + float(ttl))
+        self._ensure_thread()
+
+    def show(self, duration=None):
+        with self._lock:
+            if duration is not None and float(duration) > 0:
+                self._pinned = False
+                self._visible_until = time.monotonic() + float(duration)
+            else:
+                self._pinned = True
+        self._ensure_thread()
+
+    def hide(self):
+        with self._lock:
+            self._pinned = False
+            self._visible_until = 0.0
+
+    def stop(self):
+        self._running = False
+
+    def status(self):
+        with self._lock:
+            now = time.monotonic()
+            active = self._pinned or now < self._visible_until
+            return {
+                "active": active,
+                "pinned": self._pinned,
+                "width": self._width,
+                "color": "#{:02X}{:02X}{:02X}".format(*self._c1),
+                "color2": "#{:02X}{:02X}{:02X}".format(*self._c2),
+            }
+
+    def _create_windows(self):
+        hinst = kernel32.GetModuleHandleW(None)
+        cls_name = f"PCControlEdgeOverlay_{os.getpid()}"
+        self._wndproc = WNDPROC(lambda h, m, w, l: user32.DefWindowProcW(h, m, w, l))
+        wc = WNDCLASSEXW()
+        wc.cbSize = ctypes.sizeof(WNDCLASSEXW)
+        wc.lpfnWndProc = self._wndproc
+        wc.hInstance = hinst
+        wc.lpszClassName = cls_name
+        user32.RegisterClassExW(ctypes.byref(wc))
+
+        ex = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+        hwnds = []
+        for _ in range(2):
+            hwnd = user32.CreateWindowExW(ex, cls_name, None, WS_POPUP, 0, 0, 1, 1, None, None, hinst, None)
+            if hwnd:
+                user32.SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)
+                hwnds.append(hwnd)
+        return hwnds
+
+    def _make_dib(self, width, height, bgra):
+        scr_dc = user32.GetDC(None)
+        mem_dc = gdi32.CreateCompatibleDC(scr_dc)
+        bmi = BITMAPINFO()
+        bmi.bmiHeader.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+        bmi.bmiHeader.biWidth = width
+        bmi.bmiHeader.biHeight = -height  # top-down
+        bmi.bmiHeader.biPlanes = 1
+        bmi.bmiHeader.biBitCount = 32
+        bits = ctypes.c_void_p()
+        hbmp = gdi32.CreateDIBSection(scr_dc, ctypes.byref(bmi), DIB_RGB_COLORS, ctypes.byref(bits), None, 0)
+        old = gdi32.SelectObject(mem_dc, hbmp)
+        ctypes.memmove(bits.value, bgra, len(bgra))
+        user32.ReleaseDC(None, scr_dc)
+        return mem_dc, hbmp, old
+
+    def _free_dib(self, dib):
+        if not dib:
+            return
+        mem_dc, hbmp, old = dib
+        gdi32.SelectObject(mem_dc, old)
+        gdi32.DeleteObject(hbmp)
+        gdi32.DeleteDC(mem_dc)
+
+    def _loop(self):
+        hwnds = self._create_windows()
+        if len(hwnds) != 2:
+            return
+        dibs = [None, None]
+        cur_alpha = 0.0
+        shown = False
+        msg = wintypes.MSG()
+        scr_w = user32.GetSystemMetrics(0)
+        scr_h = user32.GetSystemMetrics(1)
+        w = self._width
+
+        try:
+            while self._running:
+                while user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, PM_REMOVE):
+                    user32.TranslateMessage(ctypes.byref(msg))
+                    user32.DispatchMessageW(ctypes.byref(msg))
+
+                with self._lock:
+                    dirty = self._dirty
+                    self._dirty = False
+                    c1, c2, w = self._c1, self._c2, self._width
+                    want = self._pinned or (time.monotonic() < self._visible_until)
+
+                if dirty or dibs[0] is None:
+                    scr_w = user32.GetSystemMetrics(0)
+                    scr_h = user32.GetSystemMetrics(1)
+                    for i, side in enumerate(("left", "right")):
+                        self._free_dib(dibs[i])
+                        dibs[i] = self._make_dib(w, scr_h, _build_edge_bgra(w, scr_h, c1, c2, side))
+
+                # Smooth fade-in / breathing glow / fade-out
+                if want:
+                    breath = 205.0 + 45.0 * math.sin(time.monotonic() * 2.6)
+                    cur_alpha = min(breath, cur_alpha + 28.0) if cur_alpha < breath - 28.0 else breath
+                else:
+                    cur_alpha = max(0.0, cur_alpha - 24.0)
+
+                if cur_alpha > 1.0:
+                    if not shown:
+                        for h in hwnds:
+                            user32.ShowWindow(h, SW_SHOWNOACTIVATE)
+                        shown = True
+                    scr_dc = user32.GetDC(None)
+                    blend = BLENDFUNCTION(AC_SRC_OVER, 0, int(cur_alpha), AC_SRC_ALPHA)
+                    pt_src = POINT(0, 0)
+                    sz = SIZE(w, scr_h)
+                    for i, x_pos in enumerate((0, max(0, scr_w - w))):
+                        pt_dst = POINT(x_pos, 0)
+                        user32.UpdateLayeredWindow(
+                            hwnds[i], scr_dc, ctypes.byref(pt_dst), ctypes.byref(sz),
+                            dibs[i][0], ctypes.byref(pt_src), 0, ctypes.byref(blend), ULW_ALPHA,
+                        )
+                    user32.ReleaseDC(None, scr_dc)
+                elif shown:
+                    for h in hwnds:
+                        user32.ShowWindow(h, SW_HIDE)
+                    shown = False
+
+                time.sleep(0.045 if (want or cur_alpha > 0.0) else 0.15)
+        finally:
+            for d in dibs:
+                self._free_dib(d)
+            for h in hwnds:
+                user32.DestroyWindow(h)
+
+
+_OVERLAY = EdgeOverlay()
+
+
+def get_overlay():
+    return _OVERLAY
