@@ -1,0 +1,11 @@
+{
+  "name": "pc-control",
+  "displayName": "PC Control",
+  "version": "0.1.0",
+  "description": "Fast, token-efficient Windows desktop automation via UI Automation, cropped screenshots, and batched mouse/keyboard input.",
+  "suggestedPrompts": [
+    "Покажи список открытых окон и найди кнопку в активном приложении",
+    "Открой Блокнот и напиши туда короткую заметку",
+    "Сделай обрезанный скриншот активного окна с сеткой координат"
+  ]
+}

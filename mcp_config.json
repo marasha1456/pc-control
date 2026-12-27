@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "pc-control": {
+      "command": "python",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/server.py"
+      ],
+      "env": {
+        "PYTHONUNBUFFERED": "1",
+        "PYTHONUTF8": "1"
+      }
+    }
+  }
+}
