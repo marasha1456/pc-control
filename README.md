@@ -9,8 +9,8 @@ Fast, token-efficient Windows desktop automation plugin for Antigravity with a l
 - **UI Automation first, screenshots second**: `pc_inspect_ui` queries Windows UI Automation for a target window and filters by `query` keywords, returning compact text lines with exact `@(cx,cy)` click coordinates instead of heavy full-screen images.
 - **Cropped and compressed screenshots**: `pc_screenshot` crops to a specific `window` or `region`, downscales (`max_width`), compresses to JPEG, and optionally draws a real-screen-coordinate grid (`grid: true`).
 - **Batched input**: `pc_batch` runs multi-step mouse and keyboard actions (with layout-independent Unicode typing) in a single tool call.
-- **Side-edge gradient overlay**: native click-through Win32 glow on the left and right edges of the screen (`WDA_EXCLUDEFROMCAPTURE` keeps it invisible to screenshots). Automatically matches your Antigravity theme accent.
-- **Fail-safe**: move the physical mouse to the top-left corner `(<=2, <=2)` to abort `pc_batch` immediately.
+- **3-sided gradient overlay and status banner**: native click-through Win32 glow on the top, left, and right edges of the screen with a localized top status pill (`WDA_EXCLUDEFROMCAPTURE` keeps it invisible to screenshots). Automatically matches your Antigravity theme accent.
+- **Fail-safe**: press `Esc` or move the physical mouse to the top-left corner `(<=2, <=2)` to abort `pc_batch` immediately.
 
 ## Installation Guide
 
