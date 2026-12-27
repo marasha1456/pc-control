@@ -1,6 +1,7 @@
 """Low-level Windows input and window helpers via ctypes (zero external deps)."""
 import ctypes
 from ctypes import wintypes
+import math
 import time
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -207,30 +208,60 @@ def _vk(name):
     return VK_MAP[key]
 
 
+def _smooth_move(tx, ty, duration_s=None, instant=False):
+    tx, ty = int(tx), int(ty)
+    if instant or (duration_s is not None and duration_s <= 0):
+        user32.SetCursorPos(tx, ty)
+        return
+    sx, sy = get_cursor()
+    dist = math.hypot(tx - sx, ty - sy)
+    if dist < 3.0:
+        user32.SetCursorPos(tx, ty)
+        return
+    if duration_s is None:
+        duration_s = min(0.28, max(0.08, dist / 2800.0))
+    steps = max(8, min(40, int(duration_s / 0.008)))
+    step_dt = duration_s / steps
+    for i in range(1, steps + 1):
+        if i % 4 == 0:
+            check_failsafe()
+        t = i / float(steps)
+        e = t * t * (3.0 - 2.0 * t)  # smoothstep ease-in-out
+        user32.SetCursorPos(int(round(sx + (tx - sx) * e)), int(round(sy + (ty - sy) * e)))
+        time.sleep(step_dt)
+    user32.SetCursorPos(tx, ty)
+
+
 def run_batch(actions):
     done = []
     for idx, act in enumerate(actions):
         check_failsafe()
         kind = str(act.get("action", "")).lower()
+        instant = bool(act.get("instant", False))
+        dur = act.get("duration_ms")
+        dur_s = (float(dur) / 1000.0) if dur is not None else None
         if kind == "move":
-            user32.SetCursorPos(int(act["x"]), int(act["y"]))
+            _smooth_move(act["x"], act["y"], duration_s=dur_s, instant=instant)
         elif kind in ("click", "double_click", "right_click"):
             if "x" in act and "y" in act:
-                user32.SetCursorPos(int(act["x"]), int(act["y"]))
+                _smooth_move(act["x"], act["y"], duration_s=dur_s, instant=instant)
                 time.sleep(0.02)
             btn = "right" if kind == "right_click" else act.get("button", "left")
             _mouse_click(button=btn, double=(kind == "double_click"))
         elif kind == "drag":
-            user32.SetCursorPos(int(act["x1"]), int(act["y1"]))
+            _smooth_move(act["x1"], act["y1"], instant=instant)
             time.sleep(0.03)
             _send_inputs([INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(dwFlags=MOUSEEVENTF_LEFTDOWN))])
-            time.sleep(0.04)
-            user32.SetCursorPos(int(act["x2"]), int(act["y2"]))
-            time.sleep(0.04)
-            _send_inputs([INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(dwFlags=MOUSEEVENTF_LEFTUP))])
+            try:
+                time.sleep(0.04)
+                drag_dur = dur_s if dur_s is not None else min(0.38, max(0.14, math.hypot(int(act["x2"]) - int(act["x1"]), int(act["y2"]) - int(act["y1"])) / 2200.0))
+                _smooth_move(act["x2"], act["y2"], duration_s=drag_dur, instant=instant)
+                time.sleep(0.04)
+            finally:
+                _send_inputs([INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(dwFlags=MOUSEEVENTF_LEFTUP))])
         elif kind == "scroll":
             if "x" in act and "y" in act:
-                user32.SetCursorPos(int(act["x"]), int(act["y"]))
+                _smooth_move(act["x"], act["y"], duration_s=dur_s, instant=instant)
             delta = int(act.get("delta", -360))
             _send_inputs([INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(mouseData=delta & 0xFFFFFFFF, dwFlags=MOUSEEVENTF_WHEEL))])
         elif kind == "type":
