@@ -77,3 +77,8 @@ To stop automated input at any time, slam your mouse cursor into the top-left co
 | `pc_batch` | Run a batch of mouse/keyboard/wait actions with fail-safe check |
 | `pc_get_cursor` | Get cursor coordinates and virtual desktop bounds |
 | `pc_overlay` | Show, hide, or customize the glowing side-edge gradient overlay |
+
+## Authors
+
+- [@marasha1456](https://github.com/marasha1456)
+- [Google Antigravity](https://github.com/google-antigravity) / [Google Gemini](https://github.com/google-gemini)
