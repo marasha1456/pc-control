@@ -106,7 +106,7 @@ def _text(txt):
 def _handle_tool(name, args):
     args = args or {}
     if name == "pc_list_windows":
-        get_overlay().pulse(7.0)
+        get_overlay().pulse(45.0)
         wins = list_windows(args.get("filter", ""))
         lines = [
             f"{'*' if w['active'] else ' '} [{w['hwnd']}] \"{w['title']}\" rect={w['rect']}{' [minimized]' if w.get('minimized') else ''}"
@@ -116,13 +116,13 @@ def _handle_tool(name, args):
 
     if name == "pc_focus_window":
         get_overlay().check_aborted()
-        get_overlay().pulse(7.0)
+        get_overlay().pulse(45.0)
         win = focus_window(args["target"])
         return _text(f"Focused [{win['hwnd']}] \"{win['title']}\" rect={win['rect']}")
 
     if name == "pc_inspect_ui":
         get_overlay().check_aborted()
-        get_overlay().pulse(7.0)
+        get_overlay().pulse(45.0)
         res = inspect_ui(
             target=args.get("target"),
             query=args.get("query", ""),
@@ -138,7 +138,7 @@ def _handle_tool(name, args):
 
     if name == "pc_screenshot":
         get_overlay().check_aborted()
-        get_overlay().pulse(7.0)
+        get_overlay().pulse(45.0)
         res = capture_screenshot(
             window=args.get("window"),
             region=args.get("region"),
@@ -159,7 +159,7 @@ def _handle_tool(name, args):
 
     if name == "pc_batch":
         get_overlay().check_aborted()
-        get_overlay().pulse(7.0)
+        get_overlay().pulse(45.0)
         done = run_batch(args.get("actions", []))
         x, y = get_cursor()
         return _text(f"Executed {len(done)} actions: {', '.join(done)} | cursor=({x},{y})")
