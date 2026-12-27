@@ -40,5 +40,6 @@ Use the `pc-control` MCP server tools in a strict **text-first, crop-second, bat
 
 ## Safety
 
-- **Fail-safe**: moving the physical mouse cursor to the top-left corner `(x <= 2, y <= 2)` aborts `pc_batch` immediately with `FAILSAFE_TRIGGERED`.
+- **Esc abort & fail-safe**: pressing `Esc` or moving the physical mouse cursor to the top-left corner `(x <= 2, y <= 2)` aborts control immediately (`USER_ABORTED` / `FAILSAFE_TRIGGERED`). Stop immediately if either occurs.
+- Never type blindly into a freshly opened app (e.g., Notepad, browser) before verifying what tab/file is currently open via `pc_inspect_ui` or a cropped `pc_screenshot`.
 - Confirm with the user before destructive actions (deleting files, sending messages, purchases, system settings).
