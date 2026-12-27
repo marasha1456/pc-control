@@ -115,11 +115,13 @@ def _handle_tool(name, args):
         return _text("\n".join(lines) if lines else "(no matching windows)")
 
     if name == "pc_focus_window":
+        get_overlay().check_aborted()
         get_overlay().pulse(7.0)
         win = focus_window(args["target"])
         return _text(f"Focused [{win['hwnd']}] \"{win['title']}\" rect={win['rect']}")
 
     if name == "pc_inspect_ui":
+        get_overlay().check_aborted()
         get_overlay().pulse(7.0)
         res = inspect_ui(
             target=args.get("target"),
@@ -135,6 +137,7 @@ def _handle_tool(name, args):
         return _text(f"{hdr}\n{res['elements']}")
 
     if name == "pc_screenshot":
+        get_overlay().check_aborted()
         get_overlay().pulse(7.0)
         res = capture_screenshot(
             window=args.get("window"),
@@ -155,6 +158,7 @@ def _handle_tool(name, args):
         }
 
     if name == "pc_batch":
+        get_overlay().check_aborted()
         get_overlay().pulse(7.0)
         done = run_batch(args.get("actions", []))
         x, y = get_cursor()
