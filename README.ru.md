@@ -77,3 +77,8 @@ pip install -r requirements.txt
 | `pc_batch` | Выполнение пачки действий мыши/клавиатуры/пауз с проверкой fail-safe |
 | `pc_get_cursor` | Текущие координаты курсора и границы виртуального экрана |
 | `pc_overlay` | Включить, скрыть или настроить боковой градиентный оверлей |
+
+## Авторы
+
+- [@marasha1456](https://github.com/marasha1456)
+- [Google Antigravity](https://github.com/google-antigravity) / [Google Gemini](https://github.com/google-gemini)
