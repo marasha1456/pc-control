@@ -32,6 +32,89 @@ PM_REMOVE = 0x0001
 
 DEFAULT_ACCENT = "#4E8CFF"  # Antigravity default blue accent
 
+LANG_ID_MAP = {
+    0x19: "ru", 0x09: "en", 0x22: "uk", 0x07: "de", 0x0C: "fr",
+    0x0A: "es", 0x04: "zh", 0x11: "ja", 0x12: "ko", 0x16: "pt",
+}
+
+BANNER_TEXTS = {
+    "ru": "Компьютером управляет Antigravity  •  Нажмите Esc, чтобы забрать доступ",
+    "en": "Antigravity is controlling your PC  •  Press Esc to take back control",
+    "uk": "Комп'ютером керує Antigravity  •  Натисніть Esc, щоб забрати доступ",
+    "de": "Antigravity steuert deinen PC  •  Drücke Esc, um die Kontrolle zu übernehmen",
+    "fr": "Antigravity contrôle votre PC  •  Appuyez sur Échap pour reprendre le contrôle",
+    "es": "Antigravity está controlando tu PC  •  Pulsa Esc para retomar el control",
+    "zh": "Antigravity 正在控制你的电脑  •  按 Esc 收回控制权",
+    "ja": "Antigravity がPCを操作中  •  Escキーで操作を取り戻す",
+    "ko": "Antigravity가 PC를 제어 중  •  Esc를 눌러 제어권 되찾기",
+    "pt": "Antigravity está controlando seu PC  •  Pressione Esc para retomar o controle",
+}
+
+
+def detect_ui_language():
+    env_lang = os.environ.get("PC_CONTROL_LANG", "").strip().lower()[:2]
+    if env_lang in BANNER_TEXTS:
+        return env_lang
+    try:
+        lang_id = kernel32.GetUserDefaultUILanguage()
+        primary = lang_id & 0x3FF
+        if primary in LANG_ID_MAP:
+            return LANG_ID_MAP[primary]
+    except Exception:
+        pass
+    return "en"
+
+
+def _build_banner_bgra(c1, c2, text):
+    """Render a crisp rounded glass pill banner (2x supersampled) as premultiplied BGRA."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    font_size = 15
+    font_path = None
+    for cand in ("seguisb.ttf", "segoeui.ttf", "arial.ttf"):
+        p = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts", cand)
+        if os.path.exists(p):
+            font_path = p
+            break
+
+    scale = 2
+    font = ImageFont.truetype(font_path, font_size * scale) if font_path else ImageFont.load_default()
+    tmp = ImageDraw.Draw(Image.new("RGBA", (10, 10)))
+    bbox = tmp.textbbox((0, 0), text, font=font)
+    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+
+    pad_x, pad_y, dot_gap = 22 * scale, 11 * scale, 18 * scale
+    w2 = tw + pad_x * 2 + dot_gap
+    h2 = max(38 * scale, th + pad_y * 2)
+    img = Image.new("RGBA", (w2, h2), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+
+    radius = h2 // 2
+    draw.rounded_rectangle([2, 2, w2 - 3, h2 - 3], radius=radius, fill=(16, 18, 26, 226), outline=(*c1, 210), width=3)
+    # Glowing status dot on the left
+    dot_r = 5 * scale
+    dot_cx = pad_x + dot_r
+    dot_cy = h2 // 2
+    draw.ellipse([dot_cx - dot_r - 3, dot_cy - dot_r - 3, dot_cx + dot_r + 3, dot_cy + dot_r + 3], fill=(*c1, 90))
+    draw.ellipse([dot_cx - dot_r, dot_cy - dot_r, dot_cx + dot_r, dot_cy + dot_r], fill=(*c1, 255))
+
+    tx = pad_x + dot_gap
+    ty = (h2 - th) // 2 - bbox[1]
+    draw.text((tx, ty), text, font=font, fill=(244, 247, 255, 255))
+
+    w, h = w2 // scale, h2 // scale
+    img = img.resize((w, h), Image.Resampling.LANCZOS)
+    raw = img.tobytes("raw", "RGBA")
+    out = bytearray(len(raw))
+    for i in range(0, len(raw), 4):
+        r, g, b, a = raw[i], raw[i + 1], raw[i + 2], raw[i + 3]
+        f = a / 255.0
+        out[i] = int(b * f)
+        out[i + 1] = int(g * f)
+        out[i + 2] = int(r * f)
+        out[i + 3] = a
+    return w, h, bytes(out)
+
 
 class POINT(ctypes.Structure):
     _fields_ = [("x", wintypes.LONG), ("y", wintypes.LONG)]
@@ -227,8 +310,10 @@ class EdgeOverlay:
         self._thread = None
         self._running = False
         self._visible_until = 0.0
+        self._aborted_until = 0.0
         self._pinned = False
         self._width = 64
+        self._lang = detect_ui_language()
         self._c1, self._c2 = detect_antigravity_accent()
         self._dirty = True
         self._hwnds = []
@@ -283,6 +368,12 @@ class EdgeOverlay:
     def stop(self):
         self._running = False
 
+    def check_aborted(self):
+        with self._lock:
+            if time.monotonic() < self._aborted_until:
+                self._aborted_until = 0.0
+                raise RuntimeError("USER_ABORTED: User pressed Esc to take back control. Stop PC automation immediately.")
+
     def status(self):
         with self._lock:
             now = time.monotonic()
@@ -291,6 +382,7 @@ class EdgeOverlay:
                 "active": active,
                 "pinned": self._pinned,
                 "width": self._width,
+                "lang": self._lang,
                 "color": "#{:02X}{:02X}{:02X}".format(*self._c1),
                 "color2": "#{:02X}{:02X}{:02X}".format(*self._c2),
             }
@@ -308,7 +400,7 @@ class EdgeOverlay:
 
         ex = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
         hwnds = []
-        for _ in range(3):
+        for _ in range(4):
             hwnd = user32.CreateWindowExW(ex, cls_name, None, WS_POPUP, 0, 0, 1, 1, None, None, hinst, None)
             if hwnd:
                 user32.SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)
@@ -341,9 +433,10 @@ class EdgeOverlay:
 
     def _loop(self):
         hwnds = self._create_windows()
-        if len(hwnds) != 3:
+        if len(hwnds) != 4:
             return
-        dibs = [None, None, None]
+        dibs = [None, None, None, None]
+        banner_sz = (1, 1)
         cur_alpha = 0.0
         shown = False
         msg = wintypes.MSG()
@@ -360,8 +453,14 @@ class EdgeOverlay:
                 with self._lock:
                     dirty = self._dirty
                     self._dirty = False
-                    c1, c2, w = self._c1, self._c2, self._width
+                    c1, c2, w, lang = self._c1, self._c2, self._width, self._lang
                     want = self._pinned or (time.monotonic() < self._visible_until)
+                    if want and (user32.GetAsyncKeyState(0x1B) & 0x8000):
+                        self._pinned = False
+                        self._visible_until = 0.0
+                        self._aborted_until = time.monotonic() + 8.0
+                        want = False
+                        cur_alpha = 0.0
 
                 if dirty or dibs[0] is None:
                     scr_w = user32.GetSystemMetrics(0)
@@ -370,6 +469,14 @@ class EdgeOverlay:
                     for i, (side, bw, bh) in enumerate(specs):
                         self._free_dib(dibs[i])
                         dibs[i] = self._make_dib(bw, bh, _build_edge_bgra(bw, bh, c1, c2, side))
+                    self._free_dib(dibs[3])
+                    txt = BANNER_TEXTS.get(lang, BANNER_TEXTS["en"])
+                    try:
+                        bw, bh, bgra = _build_banner_bgra(c1, c2, txt)
+                        banner_sz = (bw, bh)
+                        dibs[3] = self._make_dib(bw, bh, bgra)
+                    except Exception:
+                        dibs[3] = None
 
                 # Smooth fade-in / breathing glow / fade-out
                 if want:
@@ -385,6 +492,8 @@ class EdgeOverlay:
                         shown = True
                     scr_dc = user32.GetDC(None)
                     blend = BLENDFUNCTION(AC_SRC_OVER, 0, int(cur_alpha), AC_SRC_ALPHA)
+                    banner_alpha = min(255, int(cur_alpha * 1.15))
+                    blend_banner = BLENDFUNCTION(AC_SRC_OVER, 0, banner_alpha, AC_SRC_ALPHA)
                     pt_src = POINT(0, 0)
                     layouts = [(0, 0, w, scr_h), (max(0, scr_w - w), 0, w, scr_h), (0, 0, scr_w, w)]
                     for i, (px, py, bw, bh) in enumerate(layouts):
@@ -393,6 +502,14 @@ class EdgeOverlay:
                         user32.UpdateLayeredWindow(
                             hwnds[i], scr_dc, ctypes.byref(pt_dst), ctypes.byref(sz),
                             dibs[i][0], ctypes.byref(pt_src), 0, ctypes.byref(blend), ULW_ALPHA,
+                        )
+                    if dibs[3] is not None:
+                        bw, bh = banner_sz
+                        pt_dst = POINT(max(0, (scr_w - bw) // 2), 14)
+                        sz = SIZE(bw, bh)
+                        user32.UpdateLayeredWindow(
+                            hwnds[3], scr_dc, ctypes.byref(pt_dst), ctypes.byref(sz),
+                            dibs[3][0], ctypes.byref(pt_src), 0, ctypes.byref(blend_banner), ULW_ALPHA,
                         )
                     user32.ReleaseDC(None, scr_dc)
                 elif shown:
