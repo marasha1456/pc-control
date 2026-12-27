@@ -156,9 +156,44 @@ def detect_antigravity_accent():
 
 
 def _build_edge_bgra(width, height, c_top, c_bot, side="left"):
-    """Build premultiplied BGRA bytes for a smooth vertical+horizontal edge glow."""
+    """Build premultiplied BGRA bytes for a smooth edge glow (left, right, or top)."""
     buf = bytearray(width * height * 4)
-    # Precompute horizontal alpha profile (sharp 2px neon edge + soft cubic glow inward).
+    if side == "top":
+        # Top strip: width = screen_w, height = edge_w; taper corners so top blends seamlessly with left/right.
+        y_alpha = []
+        for y in range(height):
+            t = y / float(max(1, height - 1))
+            a = 215.0 * ((1.0 - t) ** 2.6)
+            if y < 2:
+                a = min(245.0, a + 55.0)
+            y_alpha.append(a)
+        for y, base_a in enumerate(y_alpha):
+            if base_a < 1.0:
+                continue
+            row_off = y * width * 4
+            for x in range(width):
+                corner = 1.0
+                if x < height:
+                    corner = x / float(max(1, height))
+                elif x >= width - height:
+                    corner = (width - 1 - x) / float(max(1, height))
+                a = int(max(0, min(255, base_a * corner)))
+                if a == 0:
+                    continue
+                # Subtle horizontal shimmer from c_top at corners to blended c_bot at center.
+                tx = 1.0 - abs(2.0 * (x / float(max(1, width - 1))) - 1.0)
+                r = c_top[0] + (c_bot[0] - c_top[0]) * (tx * 0.55)
+                g = c_top[1] + (c_bot[1] - c_top[1]) * (tx * 0.55)
+                b = c_top[2] + (c_bot[2] - c_top[2]) * (tx * 0.55)
+                f = a / 255.0
+                off = row_off + x * 4
+                buf[off] = int(b * f)
+                buf[off + 1] = int(g * f)
+                buf[off + 2] = int(r * f)
+                buf[off + 3] = a
+        return bytes(buf)
+
+    # Left / right vertical strips.
     x_alpha = []
     for x in range(width):
         dist = x if side == "left" else (width - 1 - x)
@@ -170,7 +205,6 @@ def _build_edge_bgra(width, height, c_top, c_bot, side="left"):
 
     for y in range(height):
         ty = y / float(max(1, height - 1))
-        # Subtle vertical taper near very top/bottom corners for a refined look.
         r = c_top[0] + (c_bot[0] - c_top[0]) * ty
         g = c_top[1] + (c_bot[1] - c_top[1]) * ty
         b = c_top[2] + (c_bot[2] - c_top[2]) * ty
@@ -194,7 +228,7 @@ class EdgeOverlay:
         self._running = False
         self._visible_until = 0.0
         self._pinned = False
-        self._width = 56
+        self._width = 64
         self._c1, self._c2 = detect_antigravity_accent()
         self._dirty = True
         self._hwnds = []
@@ -274,7 +308,7 @@ class EdgeOverlay:
 
         ex = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
         hwnds = []
-        for _ in range(2):
+        for _ in range(3):
             hwnd = user32.CreateWindowExW(ex, cls_name, None, WS_POPUP, 0, 0, 1, 1, None, None, hinst, None)
             if hwnd:
                 user32.SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)
@@ -307,9 +341,9 @@ class EdgeOverlay:
 
     def _loop(self):
         hwnds = self._create_windows()
-        if len(hwnds) != 2:
+        if len(hwnds) != 3:
             return
-        dibs = [None, None]
+        dibs = [None, None, None]
         cur_alpha = 0.0
         shown = False
         msg = wintypes.MSG()
@@ -332,9 +366,10 @@ class EdgeOverlay:
                 if dirty or dibs[0] is None:
                     scr_w = user32.GetSystemMetrics(0)
                     scr_h = user32.GetSystemMetrics(1)
-                    for i, side in enumerate(("left", "right")):
+                    specs = [("left", w, scr_h), ("right", w, scr_h), ("top", scr_w, w)]
+                    for i, (side, bw, bh) in enumerate(specs):
                         self._free_dib(dibs[i])
-                        dibs[i] = self._make_dib(w, scr_h, _build_edge_bgra(w, scr_h, c1, c2, side))
+                        dibs[i] = self._make_dib(bw, bh, _build_edge_bgra(bw, bh, c1, c2, side))
 
                 # Smooth fade-in / breathing glow / fade-out
                 if want:
@@ -351,9 +386,10 @@ class EdgeOverlay:
                     scr_dc = user32.GetDC(None)
                     blend = BLENDFUNCTION(AC_SRC_OVER, 0, int(cur_alpha), AC_SRC_ALPHA)
                     pt_src = POINT(0, 0)
-                    sz = SIZE(w, scr_h)
-                    for i, x_pos in enumerate((0, max(0, scr_w - w))):
-                        pt_dst = POINT(x_pos, 0)
+                    layouts = [(0, 0, w, scr_h), (max(0, scr_w - w), 0, w, scr_h), (0, 0, scr_w, w)]
+                    for i, (px, py, bw, bh) in enumerate(layouts):
+                        pt_dst = POINT(px, py)
+                        sz = SIZE(bw, bh)
                         user32.UpdateLayeredWindow(
                             hwnds[i], scr_dc, ctypes.byref(pt_dst), ctypes.byref(sz),
                             dibs[i][0], ctypes.byref(pt_src), 0, ctypes.byref(blend), ULW_ALPHA,
