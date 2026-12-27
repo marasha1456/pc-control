@@ -77,7 +77,13 @@ def get_virtual_screen():
     }
 
 
+def is_esc_pressed():
+    return bool(user32.GetAsyncKeyState(0x1B) & 0x8000)
+
+
 def check_failsafe():
+    if is_esc_pressed():
+        raise RuntimeError("USER_ABORTED: User pressed Esc to take back control. Stop PC automation immediately.")
     x, y = get_cursor()
     if x <= 2 and y <= 2:
         raise RuntimeError("FAILSAFE_TRIGGERED: cursor is in top-left corner (<=2, <=2).")
@@ -170,26 +176,28 @@ def _mouse_click(button="left", double=False):
 
 
 def _type_unicode(text):
-    items = []
-    for ch in text:
+    for idx, ch in enumerate(text):
+        if idx > 0 and idx % 8 == 0:
+            check_failsafe()
         if ch == "\n":
-            items.append(INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(wVk=0x0D)))
-            items.append(INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(wVk=0x0D, dwFlags=KEYEVENTF_KEYUP)))
+            _send_inputs([
+                INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(wVk=0x0D)),
+                INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(wVk=0x0D, dwFlags=KEYEVENTF_KEYUP)),
+            ])
         elif ch == "\t":
-            items.append(INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(wVk=0x09)))
-            items.append(INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(wVk=0x09, dwFlags=KEYEVENTF_KEYUP)))
+            _send_inputs([
+                INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(wVk=0x09)),
+                INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(wVk=0x09, dwFlags=KEYEVENTF_KEYUP)),
+            ])
         else:
             raw = ch.encode("utf-16-le")
+            pair = []
             for i in range(0, len(raw), 2):
                 code = int.from_bytes(raw[i:i + 2], "little")
-                items.append(INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(wScan=code, dwFlags=KEYEVENTF_UNICODE)))
-                items.append(INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(wScan=code, dwFlags=KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)))
-        if len(items) >= 64:
-            _send_inputs(items)
-            items.clear()
-            time.sleep(0.005)
-    if items:
-        _send_inputs(items)
+                pair.append(INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(wScan=code, dwFlags=KEYEVENTF_UNICODE)))
+                pair.append(INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(wScan=code, dwFlags=KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)))
+            _send_inputs(pair)
+        time.sleep(0.008)
 
 
 def _vk(name):
