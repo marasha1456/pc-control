@@ -29,6 +29,10 @@ AC_SRC_ALPHA = 0x01
 WDA_EXCLUDEFROMCAPTURE = 0x00000011
 DIB_RGB_COLORS = 0
 PM_REMOVE = 0x0001
+HWND_TOPMOST = ctypes.c_void_p(-1)
+SWP_NOSIZE = 0x0001
+SWP_NOMOVE = 0x0002
+SWP_NOACTIVATE = 0x0010
 
 DEFAULT_ACCENT = "#4E8CFF"  # Antigravity default blue accent
 
@@ -167,6 +171,7 @@ user32.CreateWindowExW.argtypes = [
 ]
 user32.CreateWindowExW.restype = wintypes.HWND
 user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
 user32.DestroyWindow.argtypes = [wintypes.HWND]
 user32.SetWindowDisplayAffinity.argtypes = [wintypes.HWND, wintypes.DWORD]
 user32.GetDC.argtypes = [wintypes.HWND]
@@ -439,6 +444,7 @@ class EdgeOverlay:
         banner_sz = (1, 1)
         cur_alpha = 0.0
         shown = False
+        last_topmost = 0.0
         msg = wintypes.MSG()
         scr_w = user32.GetSystemMetrics(0)
         scr_h = user32.GetSystemMetrics(1)
@@ -486,10 +492,16 @@ class EdgeOverlay:
                     cur_alpha = max(0.0, cur_alpha - 24.0)
 
                 if cur_alpha > 1.0:
+                    now_t = time.monotonic()
                     if not shown:
                         for h in hwnds:
                             user32.ShowWindow(h, SW_SHOWNOACTIVATE)
                         shown = True
+                        last_topmost = 0.0
+                    if now_t - last_topmost >= 0.5:
+                        for h in hwnds:
+                            user32.SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+                        last_topmost = now_t
                     scr_dc = user32.GetDC(None)
                     blend = BLENDFUNCTION(AC_SRC_OVER, 0, int(cur_alpha), AC_SRC_ALPHA)
                     banner_alpha = min(255, int(cur_alpha * 1.15))
