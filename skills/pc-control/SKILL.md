@@ -18,7 +18,7 @@ Use the `pc-control` MCP server tools in a strict **text-first, crop-second, bat
    - Always pass `window` or `region: [x, y, w, h]` so only the relevant area is analyzed.
    - Keep `max_width: 800..1024` and `quality: 60..70`.
    - Pass `grid: true` when you need to click visual targets accurately; grid labels show **real screen coordinates** directly.
-5. **Batch input actions**: combine clicks, typing, hotkeys, and short waits into a single `pc_batch` call.
+5. **Batch input actions & prefer visible cursor clicks**: combine clicks, typing, hotkeys, and short waits into a single `pc_batch` call. Prefer clicking real UI targets (buttons, tabs, input fields, send icons) with the smooth cursor instead of blind keyboard shortcuts whenever the control is visible in `pc_inspect_ui` or `pc_screenshot`.
 
 ## `pc_batch` action schemas
 
